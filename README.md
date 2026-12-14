@@ -13,7 +13,7 @@
 
 ## 安装
 
-**要求**：DeepSeek Harness `0.2.3-alpha.2` 或更新（清单里用 `engines.dsh` 声明了范围）。
+**要求**：DeepSeek Harness `^0.3.0-rc.2`（清单里用 `engines.dsh` 声明；当前验证基线为 `0.3.0-rc.2`）。
 纯 JavaScript，没有构建步骤。
 
 从 GitHub 安装（`v1.0.0` 是标签，也可以省略跟 `main`）：
@@ -46,7 +46,7 @@ dsh-quote-annotate-plugin/
 ├── icon.svg             插件管理页的图标（36×36，双引号，无底图）
 ├── locale/{zh,en}.json  插件管理页的标题、说明与详情入口
 ├── docs/                插件页的详情文档（DETAIL.zh.md / DETAIL.md）
-├── tools/verify-core.mjs 276 项断言：序列化、芯片定址/增删、选区边界、插入、折叠、斜杠命令、按钮顶替
+├── tools/verify-core.mjs 298 项断言：序列化、芯片定址/增删、选区边界、插入、折叠、斜杠命令、按钮顶替
 ├── LICENSE              MIT
 ├── CHANGELOG.md         版本记录
 ├── README.en.md         英文 README
@@ -176,8 +176,8 @@ public 钩子，而这是唯一能在草稿被冻结之前介入的时机。这�
   再用公开的 `inputActions.insertText('', span)` 把芯片替换为空——不会碰到其它芯片
   （安装版的 `setDraft` 会清空整个编辑器，正是因此不能用它来删单条）。
 
-UI 侧只用公开座位与公开服务，没有改 DSH 任何源码（兼容性：在已安装的 Harness 0.2.3-alpha.2 上
-按运行时与安装包源码核对过下表这些契约）：
+UI 侧只用公开座位与公开服务，没有改 DSH 任何源码（当前兼容性基线：已安装的 Harness 0.3.0-rc.2；
+下表这些契约已按该版本的源码与类型复核）：
 
 | 用途 | 扩展点 | 依据 |
 |---|---|---|
@@ -241,7 +241,7 @@ UI 侧只用公开座位与公开服务，没有改 DSH 任何源码（兼容性
 ```sh
 npm install                     # 只装 devDependency（jsdom，用来模拟真实 DOM）
 npm run check                   # node --check 两个入口
-npm test                        # 276 项断言，全部通过
+npm test                        # 298 项断言，全部通过
 ```
 
 CI（GitHub Actions）在每次 push 与 PR 上跑 `npm ci`、`npm run check`、`npm test`。
@@ -315,6 +315,10 @@ CI（GitHub Actions）在每次 push 与 PR 上跑 `npm ci`、`npm run check`、
 均 `active: true`，说明遮蔽只影响按钮、没影响引用能力。
 
 仍未验证：提交后模型实际收到的提示词（临时环境没有可用模型，未真正发送）。
+
+**0.3.0-rc.2 兼容性复核**（2026-12-14，对照已安装源码/类型 + 离线单测）：`engines.dsh` 已收紧为
+`^0.3.0-rc.2`；已修复命令失败回到 `claimed` 终态时正文/批注芯片的恢复，以及已发送消息折叠误吞
+操作栏时钟文本的问题。`npm run check` 与 `npm test`（298 项）通过；本轮未重复浏览器端到端测试。
 
 ## 卸载
 

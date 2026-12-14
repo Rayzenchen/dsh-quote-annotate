@@ -943,6 +943,8 @@ window.__ModuleLoader__.load({
         }
       }
       let finished = false
+      let off
+      let timer
       const done = () => {
         if (finished) return
         finished = true
@@ -954,8 +956,7 @@ window.__ModuleLoader__.load({
         done()
         return
       }
-      let off
-      let timer = setTimeout(done, 30000)
+      timer = setTimeout(done, 30000)
       timer?.unref?.()
       try {
         if (typeof facade?.state?.subscribe === 'function') {
@@ -999,7 +1000,11 @@ window.__ModuleLoader__.load({
       }
       const state = facade?.state?.getSnapshot?.()
       if (state === undefined || state === null) return
-      if (state.phase !== 'plain') {
+      // DSH 0.3 settles a failed claimed command back into `claimed`: its
+      // command chip is still in the draft. That is a terminal failure for
+      // this split, not a transient busy phase. Restore the annotated message
+      // below and never auto-submit a second message.
+      if (state.phase !== 'plain' && state.phase !== 'claimed') {
         // The plane is busy again (or never settled): wait for the next settle.
         if (attempt >= 3) {
           notify(strings.commandSplitFailed)
@@ -1010,6 +1015,7 @@ window.__ModuleLoader__.load({
         })
         return
       }
+      const commandFailed = state.phase === 'claimed'
       const cleared = String(state.draft ?? '').trim() === ''
       const actions = facade.actions
       if (typeof actions?.insertText !== 'function') {
@@ -1037,7 +1043,7 @@ window.__ModuleLoader__.load({
         notify(strings.commandPartialRestore)
         return
       }
-      if (!cleared) {
+      if (!cleared || commandFailed) {
         // The command kept its draft (refused or failed): keep the message and
         // let the user decide, instead of sending it without the command.
         notify(strings.commandKeptAfterFailure)
@@ -1324,7 +1330,13 @@ window.__ModuleLoader__.load({
     /** Fold one already-rendered user message, when it carries a block. */
     function foldUserMessage(row, strings) {
       if (row.querySelector('[data-dsh-qa-fold]') !== null) return false
-      const nodes = textNodesOf(row)
+      // DSH 0.3 renders the message toolbar (clock, copy button, ...) in the
+      // same user row as the message bubble. Scope every text query and the
+      // Range edit to the bubble so toolbar text is neither parsed as part of
+      // an annotation nor cut out of React-owned DOM.
+      const bubble = row.querySelector('[data-message-bubble]')
+      const scope = bubble ?? row
+      const nodes = textNodesOf(scope)
       const full = nodes.map((node) => node.nodeValue ?? '').join('')
       if (!full.includes(FOLD_HEADER_PREFIX)) return false
       const found = annotationRange(full)
@@ -1353,7 +1365,7 @@ window.__ModuleLoader__.load({
         : startPoint.node
       // Re-locate the END after the split: `splitText` replaced the node that
       // held the block's first character, so the walk order changed under us.
-      const afterSplit = textNodesOf(row)
+      const afterSplit = textNodesOf(scope)
       const endWalk = locateText(afterSplit, found.start + blockText.length)
       if (endWalk.node === null) return false
       const ownerDocument = row.ownerDocument ?? document
@@ -1708,6 +1720,54 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * Keep the unsent ledger in sync with the editor's live chips, except while
+     * a slash-command split has removed them for the first send. That temporary
+     * absence is not a user deletion: the ledger must still be there if the
+     * command fails and `finishSplit` has to rebuild the annotated message.
+     * @param sessionId - the session whose ledger is reconciled.
+     * @param live - this plugin's occurrences in the current input state.
+     * @param draft - the current clipboard-coordinate draft text.
+     * @param facade - the session's composer facade.
+     */
+    function reconcilePendingLedger(sessionId, live, draft, facade) {
+      if (splittingFacades.has(facade)) return
+      // An empty ledger still has work when live chips came back after a clear.
+      const map = pendingBySession.get(sessionId) ?? loadPending(sessionId)
+      if (map.size === 0 && live.length === 0) return
+      if (live.length === 0 && String(draft ?? '').trim() === '') {
+        forgetAllPending(sessionId)
+        return
+      }
+      const liveRefs = new Set(live.map((occurrence) => occurrence.ref))
+      let changed = false
+      // Re-adopt chips that came back after the ledger was cleared (a failed
+      // send's restoreDraft, an undo of select-all + delete), and remember
+      // where every live chip sits so an in-place restore re-anchors on it.
+      for (const occurrence of live) {
+        const record = records.get(occurrence.ref)
+        if (record === undefined) continue
+        if (!map.has(occurrence.ref)) {
+          record.sessionId = sessionId
+          map.set(occurrence.ref, record)
+          changed = true
+        }
+        if (Number.isFinite(occurrence.offset) && record.offset !== occurrence.offset) {
+          record.offset = occurrence.offset
+          changed = true
+        }
+      }
+      for (const ref of [...map.keys()]) {
+        if (liveRefs.has(ref)) continue
+        // Drop the ledger entry (never resurrect a deleted annotation) but keep
+        // the record: undoing the deletion brings the chip back with the same
+        // ref, and the codec must still be able to expand it.
+        map.delete(ref)
+        changed = true
+      }
+      if (changed) savePending(sessionId, map)
+    }
+
+    /**
      * The dock entry: the open cards, the floating pill (portal), and the three
      * behaviours that tie the composer to them — restoring unsent annotations,
      * pruning what is gone, and re-opening a card when its chip is clicked.
@@ -1786,41 +1846,8 @@ window.__ModuleLoader__.load({
       // emptied composer means the batch was sent.
       React.useEffect(() => {
         if (!armedRef.current) return
-        // An empty ledger still has work when live chips came back after a clear.
-        const map = pendingBySession.get(sessionId) ?? loadPending(sessionId)
-        if (map.size === 0 && live.length === 0) return
-        if (live.length === 0 && String(state?.draft ?? '').trim() === '') {
-          forgetAllPending(sessionId)
-          return
-        }
-        const liveRefs = new Set(live.map((occurrence) => occurrence.ref))
-        let changed = false
-        // Re-adopt chips that came back after the ledger was cleared (a failed
-        // send's restoreDraft, an undo of select-all + delete), and remember
-        // where every live chip sits so an in-place restore re-anchors on it.
-        for (const occurrence of live) {
-          const record = records.get(occurrence.ref)
-          if (record === undefined) continue
-          if (!map.has(occurrence.ref)) {
-            record.sessionId = sessionId
-            map.set(occurrence.ref, record)
-            changed = true
-          }
-          if (Number.isFinite(occurrence.offset) && record.offset !== occurrence.offset) {
-            record.offset = occurrence.offset
-            changed = true
-          }
-        }
-        for (const ref of [...map.keys()]) {
-          if (liveRefs.has(ref)) continue
-          // Drop the ledger entry (never resurrect a deleted annotation) but keep
-          // the record: undoing the deletion brings the chip back with the same
-          // ref, and the codec must still be able to expand it.
-          map.delete(ref)
-          changed = true
-        }
-        if (changed) savePending(sessionId, map)
-      }, [liveKey, state?.draft, sessionId])
+        reconcilePendingLedger(sessionId, live, state?.draft, facade)
+      }, [liveKey, state?.draft, sessionId, facade])
 
       // An editing set never outlives the chips it points at.
       React.useEffect(() => {
@@ -2099,6 +2126,7 @@ window.__ModuleLoader__.load({
         rememberPending,
         forgetPending,
         forgetAllPending,
+        reconcilePendingLedger,
         pendingBySession,
         nextRef,
         readSelection,
@@ -2106,6 +2134,7 @@ window.__ModuleLoader__.load({
         addAnnotation,
         isCommandDraft,
         installCommandGuard,
+        splittingFacades,
         splitPlanOf,
         detectLengthOf,
         tokenRest,

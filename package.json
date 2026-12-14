@@ -27,7 +27,7 @@
     "url": "https://github.com/Rayzenchen/dsh-quote-annotate/issues"
   },
   "engines": {
-    "dsh": ">=0.2.3-alpha.2 <0.3.0",
+    "dsh": "^0.3.0-rc.2",
     "node": ">=20"
   },
   "scripts": {

@@ -68,7 +68,7 @@ ordinary path, where the codec runs.
 
 ## Install
 
-**Requirement:** DeepSeek Harness `0.2.3-alpha.2` or newer (`engines.dsh` declares the range).
+**Requirement:** DeepSeek Harness `^0.3.0-rc.2` (`engines.dsh` declares the range; the current verified baseline is `0.3.0-rc.2`).
 Plain JavaScript, no build step.
 
 ```sh
@@ -89,7 +89,7 @@ Refresh the page afterwards — the whole feature is client-side. Remove it with
 ```sh
 npm install                     # devDependency only (jsdom, for the DOM paths)
 npm run check
-npm test                        # 276 assertions
+npm test                        # 298 assertions
 ```
 
 CI (GitHub Actions) runs `npm ci`, `npm run check` and `npm test` on every push and PR.
@@ -99,8 +99,11 @@ assembly, folding, the annotation ledger, slash-command splitting and the native
 
 ## Compatibility
 
-Verified on DSH `0.2.3-alpha.2`. DSH's slot and seat contracts carry no compatibility promise;
-after upgrading, run the suite and send one annotated message as a smoke test.
+Requires DSH `^0.3.0-rc.2`. The current compatibility baseline is `0.3.0-rc.2`, checked against the
+installed source and types with the offline suite. The original browser checks were run on
+`0.2.3-alpha.2`; the browser end-to-end run was not repeated for the `0.3.0-rc.2` fixes. DSH's slot
+and seat contracts carry no compatibility promise; after upgrading, run the suite and send one
+annotated message as a smoke test.
 
 ## License
 

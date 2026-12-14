@@ -12,7 +12,7 @@
  *
  * all through the exact objects the plugin publishes to the Harness.
  * Everything asserted here is real plugin code; only the browser around it is
- * faked. The contracts modelled are the ones shipped by Harness 0.2.0-rc.2:
+ * faked. The contracts modelled are the ones shipped by Harness 0.3.0-rc.2:
  * clipboard-coordinate occurrences, 1-char chips in detect coordinates, and a
  * span CAS on the live `draftRev`.
  *
@@ -685,9 +685,13 @@ eq(
   check('jsdom 可用（折叠的真实 DOM 测试）', true)
   const dom = new JSDOM(
     '<!doctype html><html><body><div data-conversation-session="s1">'
-    + '<div data-chat-flow-key="user-1" data-chat-flow-kind="user">'
-    + '<div class="bubble"><span class="plainRun" id="a"></span><span class="plainRun" id="b"></span></div>'
-    + '</div></body></html>',
+    + '<div data-chat-flow-key="user-1" data-chat-flow-kind="user"><div class="userRow">'
+    + '<div class="bubble" data-message-bubble="">'
+    + '<span class="plainRun" id="a"></span><span class="plainRun" id="b"></span></div>'
+    + '<div class="actions" data-clock="start">'
+    + '<span id="clock">21:42</span>'
+    + '<button type="button" id="copy" aria-label="复制">复制</button>'
+    + '</div></div></div></body></html>',
   )
   // The rendered bubble's text, split across several text nodes exactly as
   // projectUserText lays it out.
@@ -696,17 +700,25 @@ eq(
   globalThis.window.requestAnimationFrame = (fn) => { fn(); return 1 }
   globalThis.document = dom.window.document
   const row = dom.window.document.querySelector('[data-chat-flow-kind="user"]')
+  const bubble = row.querySelector('[data-message-bubble]')
+  const clock = row.querySelector('#clock')
+  const copy = row.querySelector('#copy')
   const before = row.textContent
 
+  eq('夹具：气泡、时钟和复制按钮都由用户行渲染', bubble !== null && clock !== null && copy !== null, true)
+  eq('夹具：时钟和复制按钮在气泡之外', !bubble.contains(clock) && !bubble.contains(copy), true)
   eq('折叠前正文确实包含批注块', before.includes('【对话批注 2】'), true)
   eq('折叠成功', I.foldUserMessage(row, I.copy()), true)
   eq('折叠是幂等的（不会重复折叠）', I.foldUserMessage(row, I.copy()), false)
 
   const chip = row.querySelector('[data-dsh-qa-fold]')
   check('出现折叠徽标', chip !== null)
+  eq('折叠徽标位于气泡内', bubble.contains(chip), true)
   eq('徽标写着批注条数', chip?.textContent, '引用批注 2 条 · 展开')
   eq('徽标记录了条数', chip?.getAttribute('data-dsh-qa-fold'), '2')
   eq('正文里的长文本被收起（只剩徽标）', row.textContent.includes('选取原文'), false)
+  eq('折叠后气泡外的时钟文本仍在', clock.textContent, '21:42')
+  check('折叠后复制按钮仍在原处', row.querySelector('#copy') === copy && copy.isConnected)
   eq('折叠面板默认隐藏', row.querySelector('.dsh-qa-fold-body')?.hidden, true)
   eq('徽标仍是气泡内的节点（未搬动 React 的节点）', chip.parentNode !== null, true)
 
@@ -714,6 +726,7 @@ eq(
   const panel = row.querySelector('.dsh-qa-fold-body')
   eq('点击后展开', panel.hidden, false)
   eq('展开后拿到完整块文本', panel.textContent, BLOCK.trim())
+  eq('展开文本没有混入操作栏的时钟', panel.textContent.includes('21:42'), false)
   eq('展开后徽标改文案', chip.textContent, '引用批注 2 条 · 收起')
   chip.dispatchEvent(new dom.window.Event('click', { bubbles: true }))
   eq('再点一次收起', panel.hidden, true)
@@ -748,7 +761,8 @@ function foldFixture(inner, id) {
 
 {
   // Exactly how projectUserText lays a message out once it contains @reference:
-  // the text is split into several spans around the chip.
+  // the text is split into several spans around the chip. This fixture has no
+  // [data-message-bubble], so it also covers the safe row fallback.
   const b = `${serializedBlock(1, '问 @README.md 是什么', '好的')}`
   const head = '看一下\n'
   const mid = '\n选取原文：\n> 问 '
@@ -1146,7 +1160,10 @@ function splitFacade({ draft, occurrences = [], claimToken = '/计划 ', phase =
           .filter((occurrence) => !(occurrence.offset >= start && occurrence.offset + occurrence.length <= end))
           .map((occurrence) => (occurrence.offset >= end ? { ...occurrence, offset: occurrence.offset + delta } : occurrence))
         // Replacing from detect 0 would remove the command chip.
-        if (span.start === 0 && state.claim !== undefined) delete state.claim
+        if (span.start === 0 && state.claim !== undefined) {
+          delete state.claim
+          if (state.phase === 'claimed') state.phase = 'plain'
+        }
         state.draftRev += 1
         return true
       },
@@ -1185,14 +1202,18 @@ function splitFacade({ draft, occurrences = [], claimToken = '/计划 ', phase =
       notifyState()
     },
   }
-  /** Simulate the command plane: commit clears the draft, a failure keeps it. */
+  /**
+   * Simulate the target command plane: success clears the draft and settles to
+   * plain; failure keeps the command chip and re-enters `claimed` (machine.ts
+   * `onSubmitSettled`).
+   */
   const settle = (ok) => {
     if (ok) {
       state.draft = ''
       state.occurrences = []
       delete state.claim
     }
-    state.phase = 'plain'
+    state.phase = state.claim === undefined ? 'plain' : 'claimed'
     notifyState()
   }
   return { facade, state, submitted, notices, settle }
@@ -1244,18 +1265,79 @@ const splitChip = () => ({ source: I.SOURCE, ref: 'c1', offset: 6, length: 3, la
 {
   // 3) the command keeping its draft (refused/failed) must not drop the message
   reset()
-  seed('c1', { text: '原文A', comment: '评论A' })
+  const record = seed('c1', { text: '原文A', comment: '评论A' })
+  I.rememberPending('s14', record)
   const run = splitFacade({ draft: SPLIT_DRAFT, occurrences: [splitChip()] })
   I.installCommandGuard(run.facade, 's14', () => null)
   run.facade.submit('queue', 'enter')
   await flush()
   eq('命令先发出', run.submitted.length, 1)
   run.settle(false)
+  eq('目标失败结算回到 claimed', run.state.phase, 'claimed')
   await flush()
   eq('命令失败时不自动发第二条', run.submitted.length, 1)
   check('消息被放回输入框', run.state.draft.includes('看看'))
+  eq('命令失败后不再保留命令 token', run.state.draft.startsWith('/计划'), false)
   eq('批注芯片也放回来了', run.state.occurrences.length, 1)
+  eq('命令失败后回到可编辑状态', run.state.phase, 'plain')
+  eq('命令失败提示为 commandKeptAfterFailure', run.notices[0]?.text, I.copy().commandKeptAfterFailure)
+  eq('不会误报 commandSplitFailed', run.notices.some((notice) => notice.text === I.copy().commandSplitFailed), false)
   eq('给出错误提示', run.notices[0]?.level, 'error')
+  eq('失败后台账仍保留', I.loadPending('s14').size, 1)
+}
+
+{
+  // A failed command must restore every annotation chip, not only the first.
+  reset()
+  const first = seed('c1', { text: '甲', comment: '甲评' })
+  const second = seed('c2', { text: '乙', comment: '乙评' })
+  I.rememberPending('s21', first)
+  I.rememberPending('s21', second)
+  const occurrences = [
+    { source: I.SOURCE, ref: 'c1', offset: 4, length: 1, label: '引用｜甲', clipboardText: '甲' },
+    { source: I.SOURCE, ref: 'c2', offset: 6, length: 1, label: '引用｜乙', clipboardText: '乙' },
+  ]
+  const run = splitFacade({ draft: '/计划 甲和乙', occurrences })
+  I.installCommandGuard(run.facade, 's21', () => null)
+  run.facade.submit('queue', 'enter')
+  await flush()
+  eq('多条批注的命令仍先单独发出', run.submitted.length, 1)
+  run.settle(false)
+  await flush()
+  eq('命令失败时两条批注都恢复成芯片', run.state.occurrences.length, 2)
+  eq('恢复的是原来的两个批注 ref', run.state.occurrences.map((occurrence) => occurrence.ref).sort().join(','), 'c1,c2')
+  check('恢复的正文含两条批注之间的文字', run.state.draft.includes('甲') && run.state.draft.includes('和') && run.state.draft.includes('乙'))
+  eq('多条批注失败时仍不自动发第二条', run.submitted.length, 1)
+  eq('多条批注失败后台账保留两条', I.loadPending('s21').size, 2)
+}
+
+{
+  // Regression for the previous TDZ: done() used to read `let timer` before its
+  // declaration whenever whenSettled() observed an already-settled phase.
+  let called = 0
+  let failure = null
+  try {
+    I.whenSettled({ state: { getSnapshot: () => ({ phase: 'claimed' }) } }, () => { called += 1 })
+  } catch (error) {
+    failure = error
+  }
+  eq('whenSettled 对已结算的 claimed 不抛 ReferenceError', failure, null)
+  eq('whenSettled 对已结算的 claimed 仍执行回调一次', called, 1)
+}
+
+{
+  // The first send of a split temporarily removes every chip from the draft.
+  // The ledger reconciliation must not mistake that for a user deletion.
+  reset()
+  const record = seed('c1', { text: '原文A', comment: '评论A' })
+  I.rememberPending('s15', record)
+  const facade = {}
+  I.splittingFacades.add(facade)
+  I.reconcilePendingLedger('s15', [], '/计划', facade)
+  eq('拆分进行中临时没有芯片时台账仍保留', I.loadPending('s15').size, 1)
+  I.splittingFacades.delete(facade)
+  I.reconcilePendingLedger('s15', [], '', facade)
+  eq('拆分结束后草稿真正清空才清台账', I.loadPending('s15').size, 0)
 }
 
 {
