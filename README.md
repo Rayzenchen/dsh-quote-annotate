@@ -16,10 +16,10 @@
 **要求**：DeepSeek Harness `^0.3.0-rc.2`（清单里用 `engines.dsh` 声明；当前验证基线为 `0.3.0-rc.2`）。
 纯 JavaScript，没有构建步骤。
 
-从 GitHub 安装（`v1.0.0` 是标签，也可以省略跟 `main`）：
+从 GitHub 安装（`v1.0.1` 是标签，也可以省略跟 `main`）：
 
 ```sh
-dsh plugin --profile <profile> add github:Rayzenchen/dsh-quote-annotate#v1.0.0
+dsh plugin --profile <profile> add github:Rayzenchen/dsh-quote-annotate#v1.0.1
 ```
 
 从本地目录安装：

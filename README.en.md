@@ -72,7 +72,7 @@ ordinary path, where the codec runs.
 Plain JavaScript, no build step.
 
 ```sh
-dsh plugin --profile <profile> add github:Rayzenchen/dsh-quote-annotate#v1.0.0
+dsh plugin --profile <profile> add github:Rayzenchen/dsh-quote-annotate#v1.0.1
 ```
 
 From a local directory:
